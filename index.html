@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Super Cosmic Buster - Ultimate Cross-Platform</title>
+    <link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css">
+    <script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        body {
+            background: linear-gradient(135deg, #f0d5eb, #e3bce0);
+            color: #4a2845;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 15px;
+        }
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            max-width: 600px;
+            background-color: #ffffff;
+            border: 4px solid #d4a5cd;
+            border-radius: 20px;
+            padding: 12px;
+            box-shadow: 0px 10px 40px rgba(180, 130, 170, 0.4);
+        }
+        .control-row {
+            display: flex;
+            gap: 8px;
+            width: 100%;
+            margin-bottom: 10px;
+        }
+        .name-input {
+            flex: 2;
+            padding: 10px;
+            border: 2px solid #d4a5cd;
+            border-radius: 8px;
+            font-weight: bold;
+            color: #5c2c53;
+            font-size: 14px;
+            outline: none;
+        }
+        .difficulty-select {
+            flex: 1.5;
+            background-color: #fff0fc;
+            color: #5c2c53;
+            border: 2px solid #d4a5cd;
+            padding: 10px;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 14px;
+        }
+        .btn {
+            flex: 1;
+            background-color: #ba60a2;
+            color: white;
+            border: none;
+            padding: 10px;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 8px;
+            font-size: 14px;
+            text-align: center;
+        }
+        .btn-start { background-color: #47b881; }
+        
+        .canvas-area {
+            width: 100%;
+            aspect-ratio: 6 / 5; /* Prevents stretching on any screen */
+            background-color: #fff5fd;
+            border-radius: 12px;
+            border: 2px solid #f3d1ec;
+            position: relative;
+            overflow: hidden;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        .hint-banner {
+            font-size: 12px;
+            color: #a26b96;
+            text-align: center;
+            padding-top: 8px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="control-row">
+            <input type="text" id="playerName" class="name-input" placeholder="Your Name" maxlength="10">
+            <select id="diffSelect" class="difficulty-select">
+                <option value="easy">Easy</option>
+                <option value="medium" selected>Medium</option>
+                <option value="difficult">Hard</option>
+            </select>
+            <button id="startBtn" class="btn btn-start">START</button>
+            <button id="pauseBtn" class="btn">PAUSE</button>
+        </div>
+
+        <div class="canvas-area">
+            <canvas id="gameCanvas" width="600" height="500"></canvas>
+        </div>
+        <div class="hint-banner">⌨️ Arrows on Web | 📱 Swipe Screen on Phone!</div>
+    </div>
+
+    <script>
+        window.mobilePaddleX = -1; // -1 means no touch active
+        window.intermissionClickTriggered = false;
+
+        function handleTouchInput(e) {
+            var canvas = document.getElementById("gameCanvas");
+            if (!canvas) return;
+            
+            // Stops the mobile browser from scrolling instead of moving the paddle
+            if (e.cancelable) e.preventDefault();
+            
+            var rect = canvas.getBoundingClientRect();
+            var touch = e.touches[0];
+            
+            var relativeX = touch.clientX - rect.left;
+            var relativeY = touch.clientY - rect.top;
+            
+            // Map coordinates directly to our internal 600x500 box
+            var scaledX = relativeX * (600 / rect.width);
+            var scaledY = relativeY * (500 / rect.height);
+            
+            window.mobilePaddleX = scaledX;
+
+            if (scaledX >= 150 && scaledX <= 450 && scaledY >= 270 && scaledY <= 320) {
+                window.intermissionClickTriggered = true;
+            }
+        }
+
+        function handleTouchEnd(e) {
+            window.mobilePaddleX = -1; // Release control back to keyboard if let go
+        }
+
+        var targetCanvas = document.getElementById("gameCanvas");
+        targetCanvas.addEventListener("touchstart", handleTouchInput, { passive: false });
+        targetCanvas.addEventListener("touchmove", handleTouchInput, { passive: false });
+        targetCanvas.addEventListener("touchend", handleTouchEnd, { passive: true });
+    </script>
+
+    <script type="py">
+import math
+import random
+from pyodide.ffi import create_proxy
+from js import window, document, localStorage
+
+canvas = document.getElementById("gameCanvas")
+ctx = canvas.getContext("2d")
+
+COLORS = {
+    "bg": "#fff5fd",
+    "paddle": "#b34a93",
+    "bomb": "#5c2c53",
+    "rainbow": ["#ff6b6b", "#ff9f43", "#feca57", "#1dd1a1", "#48dbfb", "#a55eea"],
+    "fireworks": ["#ff4757", "#2ed573", "#1e90ff", "#ffa502", "#eccc68", "#a55eea", "#ff6b81"]
+}
+
+game_state = "MENU"
+player_name = "Player"
+score = 0
+high_score = int(localStorage.getItem("bb_vibrant_high") or 0)
+gameover_firework_timer = 0
+
+current_level = 1
+score_milestone = 200
+
+countdown_num = 3
+countdown_text = "3"
+
+SPEED_CONFIG = {
+    "easy": {"ball_speed": 4.0, "paddle_speed": 12.0},
+    "medium": {"ball_speed": 5.5, "paddle_speed": 16.0},
+    "difficult": {"ball_speed": 7.5, "paddle_speed": 22.0}
+}
+current_difficulty = "medium"
+
+paddle_x = 225
+paddle_y = 450
+paddle_w = 150  
+paddle_h = 16
+
+keys_pressed = {"ArrowLeft": False, "ArrowRight": False}
+
+balls = []
+ball_radius = 9
+
+bricks = []
+bombs = []
+cosmic_drops = []
+particles = []
+
+continue_click_zone = {"x1": 150, "y1": 270, "w": 300, "h": 50}
+
+def spawn_ball(x, y, going_up=True):
+    speed = SPEED_CONFIG[current_difficulty]["ball_speed"] + (current_level * 0.4)
+    dx = random.choice([-1.0, 1.0]) * (speed * 0.7)
+    dy = -speed if going_up else speed
+    balls.append({"x": x, "y": y, "dx": dx, "dy": dy, "color": "#ff5e97"})
+
+def build_level_bricks():
+    global bricks
+    bricks = []
+    rows = min(4 + current_level, 8) 
+    cols = 7
+    for row in range(rows):
+        for col in range(cols):
+            x_offset = 12 if current_level % 2 == 1 else 25
+            bricks.append({
+                "x1": x_offset + col * 81,
+                "y1": 60 + row * 24,
+                "w": 71,
+                "h": 16,
+                "color": COLORS["rainbow"][row % len(COLORS["rainbow"])]
+            })
+
+def handle_desktop_mouse_click(event):
+    global game_state
+    if game_state != "LEVEL_UP": return
+    rect = canvas.getBoundingClientRect()
+    scaled_x = (event.clientX - rect.left) * (600 / rect.width)
+    scaled_y = (event.clientY - rect.top) * (500 / rect.height)
+    if (scaled_x >= continue_click_zone["x1"] and scaled_x <= continue_click_zone["x1"] + continue_click_zone["w"] and
+        scaled_y >= continue_click_zone["y1"] and scaled_y <= continue_click_zone["y1"] + continue_click_zone["h"]):
+        launch_next_level_action()
+
+canvas.addEventListener("click", create_proxy(handle_desktop_mouse_click))
+
+def handle_keydown(event):
+    if event.key in keys_pressed: keys_pressed[event.key] = True
+
+def handle_keyup(event):
+    if event.key in keys_pressed: keys_pressed[event.key] = False
+
+window.addEventListener("keydown", create_proxy(handle_keydown))
+window.addEventListener("keyup", create_proxy(handle_keyup))
+
+def run_countdown():
+    global game_state, countdown_num, countdown_text
+    if countdown_num > 0:
+        countdown_text = str(countdown_num)
+        countdown_num -= 1
+        window.setTimeout(create_proxy(run_countdown), 800)
+    elif countdown_num == 0:
+        countdown_text = "GO!"
+        countdown_num -= 1
+        window.setTimeout(create_proxy(run_countdown), 600)
+    else:
+        game_state = "PLAYING"
+        spawn_ball(300, 250)
+
+def trigger_level_up_intermission():
+    global game_state, balls, bombs, cosmic_drops
+    balls = []
+    bombs = []
+    cosmic_drops = []
+    game_state = "LEVEL_UP"
+    window.intermissionClickTriggered = False
+
+def launch_next_level_action():
+    global game_state, current_level, score_milestone, countdown_num, countdown_text
+    current_level += 1
+    score_milestone += 200
+    build_level_bricks()
+    game_state = "COUNTDOWN"
+    countdown_num = 3
+    countdown_text = "3"
+    run_countdown()
+
+def start_btn_clicked(event):
+    global game_state, score, paddle_x, balls, bombs, cosmic_drops, particles 
+    global current_difficulty, player_name, countdown_num, countdown_text, current_level, score_milestone
+    
+    if game_state in ["PLAYING", "COUNTDOWN", "LEVEL_UP"]: return
+        
+    input_val = document.getElementById("playerName").value.strip()
+    player_name = input_val if input_val else "Player"
+    current_difficulty = document.getElementById("diffSelect").value
+    
+    score = 0
+    current_level = 1
+    score_milestone = 200
+    paddle_x = 225
+    window.mobilePaddleX = -1
+    
+    balls = []
+    bombs = []
+    cosmic_drops = []
+    particles = []
+    build_level_bricks()
+    
+    game_state = "COUNTDOWN"
+    countdown_num = 3
+    countdown_text = "3"
+    document.getElementById("startBtn").innerText = "RESTART"
+    run_countdown()
+
+def pause_btn_clicked(event):
+    global game_state
+    if game_state == "PLAYING":
+        game_state = "PAUSED"
+        document.getElementById("pauseBtn").innerText = "RESUME"
+    elif game_state == "PAUSED":
+        game_state = "PLAYING"
+        document.getElementById("pauseBtn").innerText = "PAUSE"
+
+document.getElementById("startBtn").addEventListener("click", create_proxy(start_btn_clicked))
+document.getElementById("pauseBtn").addEventListener("click", create_proxy(pause_btn_clicked))
+
+def trigger_firework_burst(x, y):
+    for i in range(16):
+        angle = (i / 16) * 2 * math.pi
+        speed = random.uniform(2.0, 5.5)
+        particles.append({
+            "x": x, "y": y,
+            "dx": math.cos(angle) * speed,
+            "dy": math.sin(angle) * speed,
+            "color": random.choice(COLORS["fireworks"]),
+            "life": random.randint(20, 35)
+        })
+
+def update_game():
+    global game_state, score, high_score, gameover_firework_timer, paddle_x, score_milestone, ball_radius
+
+    if game_state == "LEVEL_UP":
+        if window.intermissionClickTriggered:
+            window.intermissionClickTriggered = False
+            launch_next_level_action()
+            return
+        if random.random() < 0.08:
+            trigger_firework_burst(random.randint(50, 550), random.randint(50, 250))
+        for p in particles[:]:
+            p["x"] += p["dx"]
+            p["y"] += p["dy"]
+            p["life"] -= 1
+            if p["life"] <= 0: particles.remove(p)
+        return
+
+    if game_state == "GAMEOVER":
+        gameover_firework_timer += 1
+        if gameover_firework_timer % 15 == 0:
+            trigger_firework_burst(random.randint(50, 550), random.randint(50, 250))
+        for p in particles[:]:
+            p["x"] += p["dx"]
+            p["y"] += p["dy"]
+            p["life"] -= 1
+            if p["life"] <= 0: particles.remove(p)
+        return
+
+    if game_state != "PLAYING" and game_state != "COUNTDOWN": return
+
+    # Unified Input Engine Layer
+    if window.mobilePaddleX != -1:
+        paddle_x = window.mobilePaddleX - (paddle_w / 2)
+    else:
+        p_speed = SPEED_CONFIG[current_difficulty]["paddle_speed"]
+        if keys_pressed["ArrowLeft"]: paddle_x -= p_speed
+        if keys_pressed["ArrowRight"]: paddle_x += p_speed
+
+    if paddle_x < 0: paddle_x = 0
+    elif paddle_x > 600 - paddle_w: paddle_x = 600 - paddle_w
+
+    if game_state != "PLAYING": return
+
+    for c in cosmic_drops[:]:
+        c["y"] += 2.2
+        if (c["y"] + 10 >= paddle_y and c["y"] - 10 <= paddle_y + paddle_h and
+            c["x"] >= paddle_x and c["x"] <= paddle_x + paddle_w):
+            score += 20
+            if score > high_score:
+                high_score = score
+                localStorage.setItem("bb_vibrant_high", str(high_score))
+            trigger_firework_burst(c["x"], c["y"])
+            if len(balls) == 1:
+                spawn_ball(paddle_x + (paddle_w / 2), paddle_y - 15, going_up=True)
+            cosmic_drops.remove(c)
+        elif c["y"] >= 500:
+            cosmic_drops.remove(c)
+
+    for b in bombs[:]:
+        b["y"] += 2.8
+        if (b["y"] + b["r"] >= paddle_y and b["y"] - b["r"] <= paddle_y + paddle_h and
+            b["x"] >= paddle_x and b["x"] <= paddle_x + paddle_w):
+            game_state = "GAMEOVER"
+            gameover_firework_timer = 0
+            trigger_firework_burst(b["x"], b["y"])
+            document.getElementById("startBtn").innerText = "START"
+            return
+        if b["y"] >= 500: bombs.remove(b)
+
+    for ball in balls[:]:
+        ball["x"] += ball["dx"]
+        ball["y"] += ball["dy"]
+
+        if ball["x"] - ball_radius <= 0 or ball["x"] + ball_radius >= 600: ball["dx"] = -ball["dx"]
+        if ball["y"] - ball_radius <= 0: ball["dy"] = abs(ball["dy"])
+
+        if (ball["y"] + ball_radius >= paddle_y and ball["y"] - ball_radius <= paddle_y + paddle_h and
+            ball["x"] >= paddle_x and ball["x"] <= paddle_x + paddle_w):
+            ball["dy"] = -abs(ball["dy"])
+
+        for brick in bricks[:]:
+            if (ball["x"] + ball_radius >= brick["x1"] and ball["x"] - ball_radius <= brick["x1"] + brick["w"] and
+                ball["y"] + ball_radius >= brick["y1"] and ball["y"] - ball_radius <= brick["y1"] + brick["h"]):
+                bx = brick["x1"] + brick["w"]/2
+                by = brick["y1"] + brick["h"]/2
+                bricks.remove(brick)
+                ball["dy"] = -ball["dy"]
+                score += 10
+                if score > high_score:
+                    high_score = score
+                    localStorage.setItem("bb_vibrant_high", str(high_score))
+                trigger_firework_burst(bx, by)
+                if score >= score_milestone:
+                    trigger_level_up_intermission()
+                    return
+                rand_draw = random.random()
+                if rand_draw < 0.12:
+                    cosmic_drops.append({
+                        "x": bx, "y": by, 
+                        "type": random.choice(["❤️", "🌙", "☀️"])
+                    })
+                elif rand_draw >= 0.12 and rand_draw < 0.28:
+                    bombs.append({"x": bx, "y": by, "r": 9})
+                break
+
+        if ball["y"] >= 500:
+            balls.remove(ball)
+
+    if not balls and game_state == "PLAYING":
+        game_state = "GAMEOVER"
+        gameover_firework_timer = 0
+        document.getElementById("startBtn").innerText = "START"
+        return
+
+    if not bricks and game_state == "PLAYING":
+        trigger_level_up_intermission()
+
+    for p in particles[:]:
+        p["x"] += p["dx"]
+        p["y"] += p["dy"]
+        p["life"] -= 1
+        if p["life"] <= 0: particles.remove(p)
+
+def draw_game():
+    ctx.clearRect(0, 0, 600, 500)
+
+    ctx.fillStyle = "#5c2c53"
+    ctx.font = "bold 15px Arial"
+    ctx.fillText(f"Player: {player_name}", 20, 25)
+    ctx.fillText(f"Score: {score}", 190, 25)
+    ctx.fillStyle = "#b34a93"
+    ctx.fillText(f"🚀 Level {current_level}", 320, 25)
+    ctx.fillStyle = "#ba60a2"
+    ctx.fillText(f"🏆 High: {high_score}", 480, 25)
+
+    ctx.fillStyle = COLORS["paddle"]
+    ctx.beginPath()
+    ctx.roundRect(paddle_x, paddle_y, paddle_w, paddle_h, 6)
+    ctx.fill()
+
+    for brick in bricks:
+        ctx.fillStyle = brick["color"]
+        ctx.beginPath()
+        ctx.roundRect(brick["x1"], brick["y1"], brick["w"], brick["h"], 4)
+        ctx.fill()
+
+    for c in cosmic_drops:
+        ctx.font = "24px Arial"
+        ctx.textBaseline = "middle"
+        ctx.fillText(c["type"], c["x"] - 12, c["y"])
+    ctx.textBaseline = "alphabetic"
+
+    for b in bombs:
+        ctx.fillStyle = COLORS["bomb"]
+        ctx.strokeStyle = "#ff4757"
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.arc(b["x"], b["y"], b["r"], 0, 2 * math.pi)
+        ctx.fill()
+        ctx.stroke()
+
+    for ball in balls:
+        ctx.fillStyle = ball["color"]
+        ctx.beginPath()
+        ctx.arc(ball["x"], ball["y"], ball_radius, 0, 2 * math.pi)
+        ctx.fill()
+
+    for p in particles:
+        ctx.fillStyle = p["color"]
+        ctx.beginPath()
+        ctx.arc(p["x"], p["y"], max(1, p["life"]/8), 0, 2 * math.pi)
+        ctx.fill()
+
+    if game_state == "LEVEL_UP":
+        ctx.fillStyle = "rgba(255, 245, 253, 0.8)"
+        ctx.fillRect(0, 0, 600, 500)
+        ctx.fillStyle = "#47b881"
+        ctx.font = "bold 42px Arial"
+        ctx.textAlign = "center"
+        ctx.fillText(f"LEVEL {current_level} CLEARED!", 300, 180)
+        ctx.fillStyle = "#47b881"
+        ctx.beginPath()
+        ctx.roundRect(continue_click_zone["x1"], continue_click_zone["y1"], continue_click_zone["w"], continue_click_zone["h"], 10)
+        ctx.fill()
+        ctx.fillStyle = "white"
+        ctx.font = "bold 18px Arial"
+        ctx.fillText(f"CONTINUE TO LEVEL {current_level + 1} ➡️", 300, 302)
+        ctx.textAlign = "left"
+
+    elif game_state == "MENU":
+        ctx.fillStyle = "rgba(255, 245, 253, 0.95)"
+        ctx.fillRect(0, 0, 600, 500)
+        ctx.fillStyle = "#ba60a2"
+        ctx.font = "bold 26px Arial"
+        ctx.textAlign = "center"
+        ctx.fillText(f"WELCOME, {player_name.upper()}!", 300, 200)
+        ctx.fillStyle = "#5c2c53"
+        ctx.font = "16px Arial"
+        ctx.fillText("Tap START at the top to play!", 300, 250)
+        ctx.textAlign = "left"
+        
+    elif game_state == "COUNTDOWN":
+        ctx.fillStyle = "rgba(255, 245, 253, 0.4)" 
+        ctx.fillRect(0, 0, 600, 500)
+        ctx.fillStyle = "#b34a93"
+        ctx.font = "bold 65px Arial"
+        ctx.textAlign = "center"
+        ctx.fillText(countdown_text, 300, 240)
+        ctx.textAlign = "left"
+        
+    elif game_state == "PAUSED":
+        ctx.fillStyle = "rgba(92, 44, 83, 0.4)"
+        ctx.fillRect(0, 0, 600, 500)
+        ctx.fillStyle = "white"
+        ctx.font = "bold 32px Arial"
+        ctx.textAlign = "center"
+        ctx.fillText("GAME PAUSED", 300, 240)
+        ctx.textAlign = "left"
+        
+    elif game_state == "GAMEOVER":
+        ctx.fillStyle = "rgba(255, 240, 252, 0.85)"
+        ctx.fillRect(0, 0, 600, 500)
+        ctx.textAlign = "center"
+        ctx.fillStyle = "#ff4757"
+        ctx.font = "bold 38px Arial"
+        ctx.fillText("GAME OVER", 300, 180)
+        ctx.fillStyle = "#5c2c53"
+        ctx.font = "bold 18px Arial"
+        ctx.fillText(f"Final Score: {score} points  | Level Reached: {current_level}", 300, 235)
+        ctx.font = "15px Arial"
+        ctx.fillText("Tap START up top to launch a new run!", 300, 275)
+        ctx.textAlign = "left"
+
+def main_game_loop(timestamp):
+    update_game()
+    draw_game()
+    window.requestAnimationFrame(create_proxy(main_game_loop))
+
+build_level_bricks()
+window.requestAnimationFrame(create_proxy(main_game_loop))
+    </script>
+</body>
+</html>
